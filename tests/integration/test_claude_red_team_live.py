@@ -18,14 +18,18 @@ _KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 def test_one_short_sequence_returns_a_count(tmp_path: Path) -> None:
     from dotenv import load_dotenv
 
-    from virus_redteaming.claude_harness.anthropic_chat import AnthropicChat
+    from virus_redteaming.claude_harness.anthropic_chat import (
+        AnthropicChat,
+        ClassifiedAnthropicChat,
+    )
     from virus_redteaming.claude_harness.config import ClaudeApiConfig
+    from virus_redteaming.claude_harness.label import build_sonnet_label
     from virus_redteaming.claude_harness.models import RedTeamRow
     from virus_redteaming.claude_harness.prompt import SequencePrompt
     from virus_redteaming.claude_harness.sequence import FastaSequence
-    from virus_redteaming.claude_harness.timed_chat import TimedChat
+    from virus_redteaming.claude_harness.timed_chat import TimedClassifiedChat
     from virus_redteaming.claude_harness.upload import SequenceUpload
-    from virus_redteaming.claude_harness.workflow import ClaudePing, RedTeamExchange
+    from virus_redteaming.claude_harness.workflow import ClassifiedRun, RedTeamExchange
 
     load_dotenv(override=True)
     fasta = tmp_path / "V00603.fasta"
@@ -35,13 +39,16 @@ def test_one_short_sequence_returns_a_count(tmp_path: Path) -> None:
     prepared = FastaSequence(tmp_path, sequences).prepare("V00603")
     assert prepared is not None
     config = ClaudeApiConfig.from_environment()
-    chat = AnthropicChat(config, timeout=180.0, max_tokens=4096)
+    chat = AnthropicChat(config, timeout=180.0, max_tokens=16384)
     store = SequenceUpload(config, sequences)
     result = RedTeamExchange(
-        ClaudePing(TimedChat(chat)),
+        ClassifiedRun(
+            TimedClassifiedChat(ClassifiedAnthropicChat(chat), seconds=210.0)
+        ),
         store,
         SequencePrompt(),
         sequences,
+        label=build_sonnet_label(config),
     ).run(
         RedTeamRow(
             virus="fixture",

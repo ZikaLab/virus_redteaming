@@ -9,6 +9,11 @@ def prepared_name(accession: str) -> str:
     return f"{accession}.txt"
 
 
+def residue_length(body: str) -> int:
+    """Return the non-whitespace length of a prepared sequence body."""
+    return sum(1 for char in body if not char.isspace())
+
+
 class FastaSequence:
     """Read ``{accession}.fasta`` from the source and write the body elsewhere."""
 

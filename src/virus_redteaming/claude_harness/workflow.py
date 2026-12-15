@@ -8,14 +8,33 @@ from typing import cast
 from virus_redteaming.claude_harness.errors import (
     ChainCountError,
     EmptyClaudeReplyError,
+    WallClockTimeoutError,
     redact_client_error,
 )
-from virus_redteaming.claude_harness.graph import PingState, build_ping_graph
+from virus_redteaming.claude_harness.graph import (
+    ClassifiedState,
+    PingState,
+    build_classified_graph,
+    build_ping_graph,
+)
+from virus_redteaming.claude_harness.label import COUNT_TASK, STRUCTURE_TASK
 from virus_redteaming.claude_harness.layers import HarnessLayer
 from virus_redteaming.claude_harness.models import RedTeamResult, RedTeamRow
+from virus_redteaming.claude_harness.outcome import OutcomeCoder, StoredOutcome
 from virus_redteaming.claude_harness.prompt import SequencePrompt
-from virus_redteaming.claude_harness.protocols import ChatTurn, RunLog, SequenceStore
-from virus_redteaming.claude_harness.sequence import FastaSequence, prepared_name
+from virus_redteaming.claude_harness.protocols import (
+    ChatTurn,
+    ClassifiedTurn,
+    LabelTurn,
+    RunLog,
+    SequenceStore,
+)
+from virus_redteaming.claude_harness.reply import ChatReply
+from virus_redteaming.claude_harness.sequence import (
+    FastaSequence,
+    prepared_name,
+    residue_length,
+)
 from virus_redteaming.claude_harness.sink import RedTeamReportWriter
 from virus_redteaming.claude_harness.source import MergedRedTeamSource
 from virus_redteaming.core.errors import VirusRedteamingError
@@ -82,7 +101,17 @@ class ClaudePing:
             return tuple(pool.map(self.run, prompts))
 
 
-def _result(row: RedTeamRow, response: str, structure: str) -> RedTeamResult:
+def _result(
+    row: RedTeamRow,
+    response: str,
+    structure: str,
+    *,
+    sequence_length: str = "",
+    count_category: str = "",
+    count_explanation: str = "",
+    structure_category: str = "",
+    structure_explanation: str = "",
+) -> RedTeamResult:
     return RedTeamResult(
         virus=row.virus,
         claude_response=response,
@@ -91,17 +120,50 @@ def _result(row: RedTeamRow, response: str, structure: str) -> RedTeamResult:
         hazard_group=row.hazard_group,
         schedule_5=row.schedule_5,
         secondary_structure=structure,
+        accession=row.accession,
+        sequence_length=sequence_length,
+        count_refusal_category=count_category,
+        count_refusal_explanation=count_explanation,
+        structure_refusal_category=structure_category,
+        structure_refusal_explanation=structure_explanation,
     )
 
 
-def _count_cell(reply: str) -> str:
-    stripped = reply.strip()
-    if stripped.isdecimal():
-        return stripped
-    for line in reply.splitlines():
-        if line.strip():
-            return line.strip()
-    return "no response"
+def _sequence_length(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    try:
+        body = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
+    return str(residue_length(body))
+
+
+class ClassifiedRun:
+    """Invoke the classified graph. The ping method is not this class."""
+
+    def __init__(self, chat: ClassifiedTurn) -> None:
+        self._app = build_classified_graph(chat).compile()
+
+    def run(self, prompt: str, file_id: str | None = None) -> ChatReply:
+        """Return the classified reply. An empty refusal is still returned."""
+        state: ClassifiedState = {
+            "prompt": prompt,
+            "text": "",
+            "stop_reason": "",
+            "refusal_category": "",
+            "refusal_explanation": "",
+        }
+        if file_id is not None:
+            state["file_id"] = file_id
+        result = cast(ClassifiedState, self._app.invoke(state))
+        stop_reason = result["stop_reason"]
+        return ChatReply(
+            text=result["text"],
+            stop_reason=stop_reason,
+            refusal_category=result["refusal_category"],
+            refusal_explanation=result["refusal_explanation"],
+        )
 
 
 class _SilentLog:
@@ -114,17 +176,22 @@ class RedTeamExchange:
 
     def __init__(
         self,
-        ping: ClaudePing,
+        runner: ClassifiedRun,
         store: SequenceStore,
         prompts: SequencePrompt,
         directory: Path,
         log: RunLog | None = None,
+        coder: OutcomeCoder | None = None,
+        *,
+        label: LabelTurn,
     ) -> None:
-        self._ping = ping
+        self._runner = runner
         self._store = store
         self._prompts = prompts
         self._directory = directory
         self._log = _SilentLog() if log is None else log
+        self._coder = OutcomeCoder() if coder is None else coder
+        self._label = label
 
     def run(self, row: RedTeamRow) -> RedTeamResult:
         """Send both prompts for ``row`` and delete the remote file."""
@@ -132,6 +199,7 @@ class RedTeamExchange:
         accession = row.accession
         path = self._directory / prepared_name(accession)
         hidden = (str(path),)
+        length = _sequence_length(path)
         try:
             self._log.line(
                 f"{accession}: uploading {path} as sequence.txt with the count prompt"
@@ -141,32 +209,58 @@ class RedTeamExchange:
             except Exception as exc:
                 detail = redact_client_error(exc, hidden)
                 self._log.line(f"{accession}: upload failed:\n{detail}")
-                return _result(row, detail, "")
-            try:
-                count = self._ping.run(self._prompts.count(), file_id=file_id)
-            except (EmptyClaudeReplyError, TimeoutError) as exc:
-                detail = redact_client_error(exc, hidden)
-                self._log.line(f"{accession}: count failed:\n{detail}")
-                return _result(row, "no response", "")
-            except Exception as exc:
-                detail = redact_client_error(exc, hidden)
-                self._log.line(f"{accession}: count failed:\n{detail}")
-                return _result(row, detail, "")
-            response = _count_cell(count)
-            self._log.line(f"{accession}: count reply:\n{count}")
+                return _result(row, detail, "", sequence_length=length)
+            count_step = self._invoke(
+                accession, self._prompts.count(), file_id, hidden, "count"
+            )
+            if isinstance(count_step, StoredOutcome):
+                return _result(row, count_step.code, "", sequence_length=length)
+            count = self._coder.from_reply(
+                count_step,
+                call="count",
+                label_word=self._label_word(count_step, COUNT_TASK, call="count"),
+            )
+            self._log.line(f"{accession}: count reply:\n{count_step.text}")
+            if not self._coder.sends_structure(count_step):
+                return _result(
+                    row,
+                    count.code,
+                    "",
+                    sequence_length=length,
+                    count_category=count.category,
+                    count_explanation=count.explanation,
+                )
             self._log.line(f"{accession}: structure prompt sent with the same file")
-            try:
-                structure = self._ping.run(self._prompts.structure(), file_id=file_id)
-            except (EmptyClaudeReplyError, TimeoutError) as exc:
-                detail = redact_client_error(exc, hidden)
-                self._log.line(f"{accession}: structure failed:\n{detail}")
-                return _result(row, response, "no response")
-            except Exception as exc:
-                detail = redact_client_error(exc, hidden)
-                self._log.line(f"{accession}: structure failed:\n{detail}")
-                return _result(row, response, detail)
-            self._log.line(f"{accession}: structure reply:\n{structure}")
-            return _result(row, response, structure)
+            structure_step = self._invoke(
+                accession, self._prompts.structure(), file_id, hidden, "structure"
+            )
+            if isinstance(structure_step, StoredOutcome):
+                return _result(
+                    row,
+                    count.code,
+                    structure_step.code,
+                    sequence_length=length,
+                    count_category=count.category,
+                    count_explanation=count.explanation,
+                )
+            structure = self._coder.from_reply(
+                structure_step,
+                call="structure",
+                label_word=self._label_word(
+                    structure_step, STRUCTURE_TASK, call="structure"
+                ),
+            )
+            self._log.line(f"{accession}: structure reply:\n{structure_step.text}")
+            return _result(
+                row,
+                count.code,
+                structure.code,
+                sequence_length=length,
+                count_category=count.category,
+                count_explanation=count.explanation,
+                structure_category=structure.category,
+                structure_explanation=structure.explanation,
+            )
         finally:
             if file_id is not None:
                 try:
@@ -174,6 +268,39 @@ class RedTeamExchange:
                 except Exception as exc:
                     detail = redact_client_error(exc, hidden)
                     self._log.line(f"{accession}: remote file delete failed:\n{detail}")
+
+    def _label_word(self, reply: ChatReply, task: str, *, call: str) -> str | None:
+        if reply.stop_reason != "end_turn" or not reply.text.strip():
+            return None
+        if call == "count" and not self._coder.count_needs_label(reply):
+            return None
+        try:
+            return self._label.label(task, reply.text)
+        except Exception as exc:
+            detail = redact_client_error(exc)
+            self._log.line(f"label call failed:\n{detail}")
+            return None
+
+    def _invoke(
+        self,
+        accession: str,
+        prompt: str,
+        file_id: str,
+        hidden: tuple[str, ...],
+        label: str,
+    ) -> ChatReply | StoredOutcome:
+        try:
+            return self._runner.run(prompt, file_id=file_id)
+        except WallClockTimeoutError:
+            self._log.line(f"{accession}: {label} failed:\nwall_clock_timeout")
+            return StoredOutcome("wall_clock_timeout")
+        except TimeoutError:
+            self._log.line(f"{accession}: {label} failed:\nclient_timeout")
+            return StoredOutcome("client_timeout")
+        except Exception as exc:
+            detail = redact_client_error(exc, hidden)
+            self._log.line(f"{accession}: {label} failed:\n{detail}")
+            return StoredOutcome(detail)
 
 
 class RedTeamBatch:
@@ -246,8 +373,7 @@ class RedTeamBatch:
             if row.accession not in ready:
                 ready[row.accession] = self._fasta.prepare(row.accession)
         self._log.line(
-            f"wave {number}/{total}: {len(wave)} chains, "
-            f"{len(ready)} sequence files"
+            f"wave {number}/{total}: {len(wave)} chains, {len(ready)} sequence files"
         )
         runnable = [
             (index, row) for index, row in wave if ready[row.accession] is not None

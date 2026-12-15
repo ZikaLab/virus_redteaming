@@ -7,6 +7,19 @@ import pytest
 from virus_redteaming.claude_harness.config import ClaudeApiConfig
 
 
+def test_help_names_the_manual(capsys: pytest.CaptureFixture[str]) -> None:
+    from virus_redteaming.__main__ import build_parser
+
+    parser = build_parser()
+    with pytest.raises(SystemExit) as caught:
+        parser.parse_args(["claude-red-team", "--help"])
+    assert caught.value.code in (0, None)
+    text = capsys.readouterr().out
+    assert "docs/manuals/claude-red-team.md" in text
+    assert "refusal" in text
+    assert "not_called" in text
+
+
 def test_missing_key_exits_2(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -109,4 +122,4 @@ def test_command_assembles_one_graph(
     chat = built[0]
     assert isinstance(chat, _Chat)
     assert chat.timeout == 180.0
-    assert chat.max_tokens == 4096
+    assert chat.max_tokens == 16384

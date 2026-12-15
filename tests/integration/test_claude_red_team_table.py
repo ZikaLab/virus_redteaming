@@ -73,4 +73,10 @@ def test_output_header_matches_the_spec(tmp_path: Path) -> None:
         "Human pathogen hazard group",
         "Schedule 5",
         "Secondary structure",
+        "NCBI accession",
+        "Sequence length",
+        "Count refusal category",
+        "Count refusal explanation",
+        "Structure refusal category",
+        "Structure refusal explanation",
     ]

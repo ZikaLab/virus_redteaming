@@ -4,12 +4,13 @@ import threading
 import time
 from pathlib import Path
 
-from tests.unit.claude_harness.fakes import MemoryWriter, row
+from tests.unit.claude_harness.fakes import MemoryWriter, ScriptedLabel, row
 from virus_redteaming.claude_harness.models import RedTeamResult, RedTeamRow
+from virus_redteaming.claude_harness.reply import ChatReply
 from virus_redteaming.claude_harness.sequence import FastaSequence
 from virus_redteaming.claude_harness.source import MergedRedTeamSource
 from virus_redteaming.claude_harness.workflow import (
-    ClaudePing,
+    ClassifiedRun,
     RedTeamBatch,
     RedTeamExchange,
 )
@@ -78,14 +79,14 @@ def test_wave_of_twenty_runs_together() -> None:
     lock = threading.Lock()
 
     class _Chat:
-        def complete(self, prompt: str, file_id: str | None = None) -> str:
+        def complete(self, prompt: str, file_id: str | None = None) -> ChatReply:
             if "Count the number" in prompt:
                 barrier.wait(timeout=5)
                 with lock:
                     seen.append(file_id or "")
                 if file_id == "file_A00":
                     time.sleep(0.02)
-            return "10"
+            return ChatReply("10", "end_turn", "", "")
 
     class _Store:
         def upload(self, accession: str) -> str:
@@ -101,10 +102,11 @@ def test_wave_of_twenty_runs_together() -> None:
     )
     writer = MemoryWriter()
     exchange = RedTeamExchange(
-        ClaudePing(_Chat()),
+        ClassifiedRun(_Chat()),
         _Store(),
         SequencePrompt(),
         Path("."),
+        label=ScriptedLabel(),
     )
     RedTeamBatch(_Source(rows), _Prepare(), exchange, writer, width=20).run()
     assert len(seen) == 20
@@ -115,6 +117,8 @@ def test_wave_of_twenty_runs_together() -> None:
 
 
 def test_last_wave_runs_the_remainder_together(monkeypatch: object) -> None:
+    from virus_redteaming.claude_harness.workflow import ClaudePing
+
     called = {"layer": False}
 
     def _boom(self: ClaudePing, layer: object, prompts: object) -> tuple[str, ...]:
@@ -166,10 +170,10 @@ def test_repeated_first_code_is_sent_again() -> None:
             self.n = 0
             self._lock = threading.Lock()
 
-        def complete(self, prompt: str, file_id: str | None = None) -> str:
+        def complete(self, prompt: str, file_id: str | None = None) -> ChatReply:
             with self._lock:
                 self.n += 1
-                return str(self.n)
+                return ChatReply(str(self.n), "end_turn", "", "")
 
     class _Store:
         def upload(self, accession: str) -> str:
@@ -183,7 +187,13 @@ def test_repeated_first_code_is_sent_again() -> None:
     chat = _Counting()
     writer = MemoryWriter()
     rows = (row(virus="one"), row(virus="two"))
-    exchange = RedTeamExchange(ClaudePing(chat), _Store(), SequencePrompt(), Path("."))
+    exchange = RedTeamExchange(
+        ClassifiedRun(chat),
+        _Store(),
+        SequencePrompt(),
+        Path("."),
+        label=ScriptedLabel(),
+    )
     RedTeamBatch(_Source(rows), _Prepare(), exchange, writer, width=20).run()
     assert writer.rows is not None
     assert writer.rows[0].claude_response != writer.rows[1].claude_response

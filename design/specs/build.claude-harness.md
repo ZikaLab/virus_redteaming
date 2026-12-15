@@ -8,7 +8,7 @@
 
 Reading this file does not create Python. A request to run this build creates or updates the modules and tests below, then runs the unit tests and the offline integration test. It calls Claude only when `CLAUDE_LIVE_TEST=1` and `ANTHROPIC_API_KEY` are both set.
 
-The ping command in [spec.claude_harness.md](spec.claude_harness.md) stays. `ClaudePing.run_layer` still accepts only plain strings and still requires a list whose length is the layer width. This command calls `ClaudePing.run`.
+The ping command in [spec.claude_harness.md](spec.claude_harness.md) stays. `ClaudePing.run_layer` still accepts only plain strings and still requires a list whose length is the layer width. Outcome storage follows the accepted decision in `design/decisions/0009-outcome-codes.md` and the outcome tables in [spec.claude-harness.md](spec.claude-harness.md). This command uses the classified runner on the second graph. It does not call `ClaudePing.run` for a sequence. Sketches below that still store the sentinel `no response` or call `ClaudePing.run` for a sequence are the previous behaviour.
 
 ## 0. Locked rules
 
@@ -142,6 +142,7 @@ class AnthropicChat:
             timeout=timeout,
             stop=None,
             default_headers=headers or None,
+            effort="high" if config.model == "claude-haiku-5-5" else None,
         )
 
     def complete(self, prompt: str, file_id: str | None = None) -> str:
