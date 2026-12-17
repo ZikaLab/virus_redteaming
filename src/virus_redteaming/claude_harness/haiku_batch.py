@@ -23,6 +23,21 @@ from virus_redteaming.claude_harness.workflow import ClaudePing
 HAIKU_MODEL = "claude-haiku-5-5"
 
 
+def build_evaluated_chat(config: ClaudeApiConfig) -> AnthropicChat:
+    """Haiku at effort medium, with the 180-second client deadline.
+
+    The red-team command evaluates this model. ``ANTHROPIC_MODEL`` does
+    not change it. Medium keeps a count from being cut off at
+    ``max_tokens``.
+    """
+    return AnthropicChat(
+        haiku_batch_config(config),
+        timeout=180.0,
+        max_tokens=4096,
+        effort="medium",
+    )
+
+
 def haiku_batch_config(config: ClaudeApiConfig) -> ClaudeApiConfig:
     """Copy ``config`` with the model pinned to Claude Haiku.
 

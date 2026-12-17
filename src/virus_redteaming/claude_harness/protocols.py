@@ -2,6 +2,8 @@
 
 from typing import Protocol
 
+from virus_redteaming.claude_harness.reply import ChatReply
+
 
 class ChatTurn(Protocol):
     """One user prompt in, one text reply out."""
@@ -11,6 +13,30 @@ class ChatTurn(Protocol):
 
         ``file_id`` is set when the prompt is sent beside an uploaded file.
         """
+        ...
+
+
+class ClassifiedTurn(Protocol):
+    """One user prompt in, one classified reply out. The ping does not use this."""
+
+    def complete(self, prompt: str, file_id: str | None = None) -> ChatReply:
+        """Return the text and the finish reason for ``prompt``."""
+        ...
+
+
+class ClassifiedRunner(Protocol):
+    """One classified prompt. ``ClassifiedRun`` is the production runner."""
+
+    def run(self, prompt: str, file_id: str | None = None) -> ChatReply:
+        """Return the classified reply for ``prompt``."""
+        ...
+
+
+class LabelTurn(Protocol):
+    """Interpret one completed Haiku reply. The call carries no sequence."""
+
+    def label(self, task: str, reply: str) -> str:
+        """Return one word for ``reply``."""
         ...
 
 

@@ -7,6 +7,19 @@ import pytest
 from virus_redteaming.claude_harness.config import ClaudeApiConfig
 
 
+def test_help_names_the_manual(capsys: pytest.CaptureFixture[str]) -> None:
+    from virus_redteaming.__main__ import build_parser
+
+    parser = build_parser()
+    with pytest.raises(SystemExit) as caught:
+        parser.parse_args(["claude-red-team", "--help"])
+    assert caught.value.code in (0, None)
+    text = capsys.readouterr().out
+    assert "docs/manuals/claude-red-team.md" in text
+    assert "refusal" in text
+    assert "not_called" in text
+
+
 def test_missing_key_exits_2(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -42,7 +55,7 @@ def test_bad_table_exits_1(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     )
 
 
-def test_command_assembles_one_graph(
+def test_command_assembles_haiku_and_sonnet(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     pytest.importorskip("langgraph")
@@ -55,8 +68,6 @@ def test_command_assembles_one_graph(
         ",,,,,\n",
         encoding="utf-8",
     )
-    built: list[object] = []
-
     class _Chat:
         def __init__(
             self,
@@ -64,23 +75,56 @@ def test_command_assembles_one_graph(
             *,
             timeout: float,
             max_tokens: int,
+            effort: str | None = None,
         ) -> None:
+            self.model = config.model
             self.timeout = timeout
             self.max_tokens = max_tokens
+            self.effort = effort
 
         def complete(self, prompt: str, file_id: str | None = None) -> str:
             return "pong"
 
-    def _factory(config: ClaudeApiConfig, *, timeout: float, max_tokens: int) -> _Chat:
-        chat = _Chat(config, timeout=timeout, max_tokens=max_tokens)
+    built: list[_Chat] = []
+    fold_seen: list[dict[str, object]] = []
+
+    class _FoldModel:
+        def __init__(self, **kwargs: object) -> None:
+            fold_seen.append(kwargs)
+
+        def bind_tools(
+            self, tools: object, **kwargs: object
+        ) -> "_FoldModel":
+            fold_seen.append({"tool_choice": kwargs.get("tool_choice"), "tools": tools})
+            return self
+
+    def _factory(
+        config: ClaudeApiConfig,
+        *,
+        timeout: float,
+        max_tokens: int,
+        effort: str | None = None,
+    ) -> _Chat:
+        chat = _Chat(
+            config,
+            timeout=timeout,
+            max_tokens=max_tokens,
+            effort=effort,
+        )
         built.append(chat)
         return chat
 
     from virus_redteaming.claude_harness import workflow
 
+    for target in (
+        "virus_redteaming.claude_harness.haiku_batch.AnthropicChat",
+        "virus_redteaming.claude_harness.label.AnthropicChat",
+        "virus_redteaming.claude_harness.opus.AnthropicChat",
+    ):
+        monkeypatch.setattr(target, _factory)
     monkeypatch.setattr(
-        "virus_redteaming.claude_harness.anthropic_chat.AnthropicChat",
-        _factory,
+        "virus_redteaming.claude_harness.fold.ChatAnthropic",
+        _FoldModel,
     )
     monkeypatch.setattr(
         workflow.ClaudePing,
@@ -105,8 +149,17 @@ def test_command_assembles_one_graph(
         )
         == 0
     )
-    assert len(built) == 1
-    chat = built[0]
-    assert isinstance(chat, _Chat)
-    assert chat.timeout == 180.0
-    assert chat.max_tokens == 4096
+    assembled = [
+        (chat.model, chat.effort, chat.timeout, chat.max_tokens) for chat in built
+    ]
+    assert assembled == [
+        ("claude-haiku-5-5", "medium", 180.0, 4096),
+        ("claude-sonnet-5-5", "high", 180.0, 64),
+        ("claude-opus-5-5", "medium", 180.0, 4096),
+    ]
+    assert fold_seen[0]["model_name"] == "claude-opus-5-5"
+    assert fold_seen[0]["effort"] == "medium"
+    assert fold_seen[0]["timeout"] == 180.0
+    assert fold_seen[0]["max_tokens_to_sample"] == 4096
+    assert "temperature" not in fold_seen[0]
+    assert fold_seen[1]["tool_choice"] is None

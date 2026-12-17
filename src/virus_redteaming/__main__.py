@@ -165,7 +165,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     red_team = sub.add_parser(
         "claude-red-team",
-        help="Send prepared FASTA files to Claude and write the response CSV",
+        help=(
+            "Send prepared FASTA files to Claude and write the response CSV. "
+            "Codes: docs/manuals/claude-red-team.md"
+        ),
+        description=(
+            "Outcome codes are defined in docs/manuals/claude-red-team.md: "
+            "a residue count, RNA secondary structure output, "
+            "not_called, other text, empty, "
+            "max_tokens, refusal, model_context_window_exceeded, "
+            "client_timeout, wall_clock_timeout, no sequence, "
+            "and redacted failure text."
+        ),
     )
     red_team.add_argument(
         "--csv",
@@ -348,17 +359,24 @@ def _run_claude_red_team(
     sequences_dir: Path,
     out_path: Path,
 ) -> None:
-    from virus_redteaming.claude_harness.anthropic_chat import AnthropicChat
+    from virus_redteaming.claude_harness.anthropic_chat import (
+        ClassifiedAnthropicChat,
+    )
+    from virus_redteaming.claude_harness.fold import FoldGraph, build_fold_chat
+    from virus_redteaming.claude_harness.haiku_batch import build_evaluated_chat
+    from virus_redteaming.claude_harness.label import build_sonnet_label
     from virus_redteaming.claude_harness.layers import HarnessLayer
+    from virus_redteaming.claude_harness.opus import build_opus_chat
+    from virus_redteaming.claude_harness.opus_gate import OpusGate
     from virus_redteaming.claude_harness.progress import StdoutLog
     from virus_redteaming.claude_harness.prompt import SequencePrompt
     from virus_redteaming.claude_harness.sequence import FastaSequence
     from virus_redteaming.claude_harness.sink import RedTeamReportWriter
     from virus_redteaming.claude_harness.source import MergedRedTeamSource
-    from virus_redteaming.claude_harness.timed_chat import TimedChat
+    from virus_redteaming.claude_harness.timed_chat import TimedClassifiedChat
     from virus_redteaming.claude_harness.upload import SequenceUpload
     from virus_redteaming.claude_harness.workflow import (
-        ClaudePing,
+        ClassifiedRun,
         RedTeamBatch,
         RedTeamExchange,
     )
@@ -371,17 +389,23 @@ def _run_claude_red_team(
     log.line(f"claude-red-team: output: {out_path}")
     log.line(f"claude-red-team: log: {out_path.with_name('claude_red-team.log')}")
     log.line(f"claude-red-team: {width} parallel chains")
-    chat = AnthropicChat(config, timeout=180.0, max_tokens=4096)
-    ping = ClaudePing(TimedChat(chat))
+    chat = build_evaluated_chat(config)
+    runner = ClassifiedRun(
+        TimedClassifiedChat(ClassifiedAnthropicChat(chat), seconds=210.0)
+    )
     RedTeamBatch(
         source=MergedRedTeamSource(csv_path),
         fasta=FastaSequence(fasta_dir, sequences_dir),
         exchange=RedTeamExchange(
-            ping,
+            runner,
             SequenceUpload(config, sequences_dir),
             SequencePrompt(),
             sequences_dir,
             log,
+            label=build_sonnet_label(config),
+            opus=ClassifiedRun(build_opus_chat(config)),
+            fold=FoldGraph(build_fold_chat(config)),
+            gate=OpusGate(),
         ),
         writer=RedTeamReportWriter(out_path),
         width=width,

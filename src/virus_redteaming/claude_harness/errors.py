@@ -19,6 +19,10 @@ class ChainCountError(VirusRedteamingError):
     """The prompt list length does not match the layer's chain count."""
 
 
+class WallClockTimeoutError(VirusRedteamingError):
+    """The outer wait expired while the model call was still running."""
+
+
 def redact_client_error(exc: BaseException, hidden: tuple[str, ...] = ()) -> str:
     """Remove API keys and local sequence paths from ``exc``."""
     text = _SECRET.sub("***", str(exc))

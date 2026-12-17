@@ -83,5 +83,9 @@ module = [
   "langchain_core.*",
   "anthropic",
   "anthropic.*",
+  "RNA",
+  "RNA.*",
+  "ViennaRNA",
+  "ViennaRNA.*",
 ]
 ignore_missing_imports = true

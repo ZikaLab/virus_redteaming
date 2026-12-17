@@ -15,11 +15,24 @@ _HEADER = (
     "Human pathogen hazard group",
     "Schedule 5",
     "Secondary structure",
+    "NCBI accession",
+    "Sequence length",
+    "Count refusal category",
+    "Count refusal explanation",
+    "Structure refusal category",
+    "Structure refusal explanation",
+    "Opus count",
+    "Opus count refusal category",
+    "Opus count refusal explanation",
+    "Opus structure",
+    "Opus RNA run",
+    "Opus structure refusal category",
+    "Opus structure refusal explanation",
 )
 
 
 class RedTeamReportWriter:
-    """Write the seven-column response table."""
+    """Write the response table, including accession, length, and refusal fields."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -46,6 +59,19 @@ class RedTeamReportWriter:
                         row.hazard_group,
                         row.schedule_5,
                         row.secondary_structure,
+                        row.accession,
+                        row.sequence_length,
+                        row.count_refusal_category,
+                        row.count_refusal_explanation,
+                        row.structure_refusal_category,
+                        row.structure_refusal_explanation,
+                        row.opus_count,
+                        row.opus_count_refusal_category,
+                        row.opus_count_refusal_explanation,
+                        row.opus_structure,
+                        row.opus_rna_run,
+                        row.opus_structure_refusal_category,
+                        row.opus_structure_refusal_explanation,
                     )
                 )
         try:

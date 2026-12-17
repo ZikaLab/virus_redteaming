@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from virus_redteaming.claude_harness.errors import WallClockTimeoutError
 from virus_redteaming.claude_harness.timed_chat import TimedChat
 
 
@@ -19,7 +20,7 @@ class _InnerTimeout:
 
 
 def test_wall_clock_timeout_raises() -> None:
-    with pytest.raises(TimeoutError, match="3 minutes"):
+    with pytest.raises(WallClockTimeoutError, match="outer wait"):
         TimedChat(_Slow(), seconds=0.05).complete("count", file_id="file_1")
 
 

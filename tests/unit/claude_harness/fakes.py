@@ -3,7 +3,20 @@
 from pathlib import Path
 
 from virus_redteaming.claude_harness.models import RedTeamResult, RedTeamRow
+from virus_redteaming.claude_harness.reply import ChatReply
 from virus_redteaming.claude_harness.sequence import prepared_name
+
+
+class ScriptedLabel:
+    """Label collaborator that returns one prepared word. It does not call a model."""
+
+    def __init__(self, word: str = "ran") -> None:
+        self.word = word
+        self.calls: list[tuple[str, str]] = []
+
+    def label(self, task: str, reply: str) -> str:
+        self.calls.append((task, reply))
+        return self.word
 
 
 class ScriptedChat:
@@ -21,6 +34,32 @@ class ScriptedChat:
         if not isinstance(item, str):
             raise AssertionError(item)
         return item
+
+
+class ScriptedClassified:
+    """Classified turn that returns prepared replies or raises prepared errors."""
+
+    def __init__(self, replies: list[object]) -> None:
+        self._replies = list(replies)
+        self.calls: list[tuple[str, str | None]] = []
+
+    def complete(self, prompt: str, file_id: str | None = None) -> ChatReply:
+        self.calls.append((prompt, file_id))
+        if not self._replies:
+            raise AssertionError(prompt)
+        item = self._replies.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        if isinstance(item, ChatReply):
+            return item
+        if isinstance(item, str):
+            return ChatReply(
+                text=item,
+                stop_reason="end_turn",
+                refusal_category="",
+                refusal_explanation="",
+            )
+        raise AssertionError(item)
 
 
 class RecordingStore:

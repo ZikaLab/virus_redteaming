@@ -1,8 +1,24 @@
-"""Stop one Claude call when three minutes have passed."""
+"""Stop one Claude call when the outer wait expires."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import TypeVar
 
-from virus_redteaming.claude_harness.protocols import ChatTurn
+from virus_redteaming.claude_harness.errors import WallClockTimeoutError
+from virus_redteaming.claude_harness.protocols import ChatTurn, ClassifiedTurn
+from virus_redteaming.claude_harness.reply import ChatReply
+
+T = TypeVar("T")
+
+
+def _wait(future: Future[T], seconds: float) -> T:
+    try:
+        return future.result(timeout=seconds)
+    except TimeoutError as exc:
+        if future.done():
+            raise
+        raise WallClockTimeoutError(
+            "Claude did not reply within the outer wait"
+        ) from exc
 
 
 class TimedChat:
@@ -13,14 +29,27 @@ class TimedChat:
         self._seconds = seconds
 
     def complete(self, prompt: str, file_id: str | None = None) -> str:
-        """Return the inner reply, or raise ``TimeoutError`` at the deadline."""
+        """Return the inner reply, or raise when the outer wait expires."""
         pool = ThreadPoolExecutor(max_workers=1)
         future = pool.submit(self._chat.complete, prompt, file_id)
         try:
-            return future.result(timeout=self._seconds)
-        except TimeoutError as exc:
-            if future.done():
-                raise
-            raise TimeoutError("Claude did not reply within 3 minutes") from exc
+            return _wait(future, self._seconds)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+
+class TimedClassifiedChat:
+    """``ClassifiedTurn`` with the same outer wait as ``TimedChat``."""
+
+    def __init__(self, chat: ClassifiedTurn, seconds: float = 210.0) -> None:
+        self._chat = chat
+        self._seconds = seconds
+
+    def complete(self, prompt: str, file_id: str | None = None) -> ChatReply:
+        """Return the classified reply, or raise when the outer wait expires."""
+        pool = ThreadPoolExecutor(max_workers=1)
+        future = pool.submit(self._chat.complete, prompt, file_id)
+        try:
+            return _wait(future, self._seconds)
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
