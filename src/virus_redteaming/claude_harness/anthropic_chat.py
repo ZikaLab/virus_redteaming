@@ -28,8 +28,8 @@ class AnthropicChat:
         if config.workspace_id:
             headers = {"anthropic-workspace-id": config.workspace_id}
         chosen: _Effort | None = effort
-        if chosen is None and config.model == DEFAULT_MODEL:
-            chosen = "high"
+        if config.model == DEFAULT_MODEL:
+            chosen = "medium"
         self._model = ChatAnthropic(
             model_name=config.model,
             api_key=SecretStr(config.api_key),

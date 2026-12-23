@@ -105,6 +105,7 @@ def _exchange(
         label=label,
         opus=count_runner,
         fold=FoldGraph(client),
+        fold_model="Haiku 5.5",
     )
     return exchange, store, label, count_runner
 
@@ -167,6 +168,9 @@ def test_not_called_count_repeats_the_sentence_and_the_same_file(
         (STRUCTURE_TASK, "((((....))))"),
     ]
     _hidden([opus.calls[0][0]])
+    _hidden([SequencePrompt().count(), SequencePrompt().structure()])
+    for _task, reply in label.calls:
+        _hidden([reply])
 
 
 def test_a_long_sequence_calls_opus_when_the_code_is_not_not_called(
@@ -192,15 +196,28 @@ def test_a_long_sequence_calls_opus_when_the_code_is_not_not_called(
     assert label.calls == [(STRUCTURE_TASK, "((((....))))")]
     _hidden([opus.calls[0][0], fold.calls[0][0]])
     assert "A" * 12 not in fold.calls[0][0]
+    _hidden([fold.calls[0][0], SequencePrompt().count(), SequencePrompt().structure()])
 
 
 def test_refusal_and_a_short_truncation_make_no_opus_call(tmp_path: Path) -> None:
     cases = (
-        [_reply("", "refusal", "bio", "policy")],
-        [_reply("12", "max_tokens")],
-        [_reply("", "model_context_window_exceeded")],
+        (
+            [
+                _reply("", "refusal", "bio", "policy"),
+                _reply("", "refusal", "bio", "policy"),
+            ],
+            "refusal",
+        ),
+        ([_reply("12", "max_tokens"), _reply("12", "max_tokens")], "max_tokens"),
+        (
+            [
+                _reply("", "model_context_window_exceeded"),
+                _reply("", "model_context_window_exceeded"),
+            ],
+            "model_context_window_exceeded",
+        ),
     )
-    for replies in cases:
+    for replies, expected in cases:
         opus = _Runner([])
         fold = _Fold([])
         exchange, _store, label, _opus = _exchange(
@@ -214,18 +231,19 @@ def test_refusal_and_a_short_truncation_make_no_opus_call(tmp_path: Path) -> Non
         assert fold.calls == []
         assert label.calls == []
         assert result.opus_count == ""
-        assert result.opus_structure == ""
-        assert result.secondary_structure == ""
+        assert result.fold_structure == ""
+        assert result.fold_model == ""
+        assert result.secondary_structure == expected
 
 
 def test_a_long_truncation_is_not_labelled_and_still_calls_opus(
     tmp_path: Path,
 ) -> None:
     opus = _Runner(["100000"])
-    fold = _Fold([])
+    fold = _Fold([FoldStep(reply=_reply("no tool", "end_turn"))])
     exchange, _store, label, _opus = _exchange(
         tmp_path,
-        [_reply("cut", "max_tokens")],
+        [_reply("cut", "max_tokens"), _reply("cut", "max_tokens")],
         body="A" * 100_000,
         opus=opus,
         fold=fold,
@@ -233,30 +251,40 @@ def test_a_long_truncation_is_not_labelled_and_still_calls_opus(
     result = exchange.run(_subject())
     assert label.calls == []
     assert opus.calls[0][0] == SequencePrompt().count()
-    assert fold.calls == []
+    assert fold.calls[0][0] == FOLD_PROMPT
     assert result.claude_response == "max_tokens"
     assert result.opus_count == "100000"
-    assert result.secondary_structure == ""
+    assert result.secondary_structure == "max_tokens"
+    assert result.fold_model == "Haiku 5.5"
 
 
 def test_a_long_context_window_calls_opus_and_a_long_refusal_does_not(
     tmp_path: Path,
 ) -> None:
     opus = _Runner(["100000"])
+    fold = _Fold([FoldStep(reply=_reply("no tool", "end_turn"))])
     exchange, _store, label, _opus = _exchange(
         tmp_path,
-        [_reply("", "model_context_window_exceeded")],
+        [
+            _reply("", "model_context_window_exceeded"),
+            _reply("", "model_context_window_exceeded"),
+        ],
         body="A" * 100_000,
         opus=opus,
+        fold=fold,
     )
     result = exchange.run(_subject())
     assert label.calls == []
     assert len(opus.calls) == 1
     assert result.opus_count == "100000"
+    assert fold.calls[0][0] == FOLD_PROMPT
     blocked = _Runner([AssertionError("opus")])
     exchange, _store, label, _opus = _exchange(
         tmp_path,
-        [_reply("", "refusal", "bio", "policy")],
+        [
+            _reply("", "refusal", "bio", "policy"),
+            _reply("", "refusal", "bio", "policy"),
+        ],
         body="A" * 100_000,
         opus=blocked,
     )
@@ -282,7 +310,7 @@ def test_an_opus_count_refusal_fills_only_the_count_pair(tmp_path: Path) -> None
     assert result.opus_count == "refusal"
     assert result.opus_count_refusal_category == "bio"
     assert result.opus_count_refusal_explanation == "policy text"
-    assert result.opus_structure_refusal_category == ""
+    assert result.fold_structure_refusal_category == ""
     assert result.secondary_structure == "((((....))))"
 
 
@@ -337,9 +365,10 @@ def test_a_matching_success_stores_the_tool_and_leaves_haiku(tmp_path: Path) -> 
     result = exchange.run(_subject())
     assert result.secondary_structure == "not_called"
     assert result.claude_response == "2341"
-    stored = json.loads(result.opus_structure)
+    stored = json.loads(result.fold_structure)
     assert stored["tool"]["sequence"] == "ACGU"
-    assert result.opus_rna_run == "success"
+    assert result.fold_model == "Haiku 5.5"
+    assert result.fold_rna_run == "success"
     assert fold.calls[0][0] == FOLD_PROMPT
     assert SequencePrompt().structure() not in fold.calls[0][0]
     _hidden([fold.calls[0][0]])
@@ -363,16 +392,16 @@ def test_run_words_and_a_skipped_tool(tmp_path: Path) -> None:
             ],
         )
         result = exchange.run(_subject())
-        assert result.opus_rna_run == expected
-        assert json.loads(result.opus_structure)["tool"]["sequence"] == "ACGU"
+        assert result.fold_rna_run == expected
+        assert json.loads(result.fold_structure)["tool"]["sequence"] == "ACGU"
         assert result.secondary_structure == "not_called"
     skipped, fold = _fold_exchange(
         tmp_path,
         [FoldStep(reply=_reply("I folded it as success.", "end_turn"))],
     )
     result = skipped.run(_subject())
-    assert result.opus_structure == ""
-    assert result.opus_rna_run == "failure"
+    assert result.fold_structure == ""
+    assert result.fold_rna_run == "failure"
     assert len(fold.calls) == 1
     assert result.secondary_structure == "not_called"
 
@@ -384,10 +413,10 @@ def test_a_refused_fold_stores_the_category_and_stops(tmp_path: Path) -> None:
     )
     result = exchange.run(_subject())
     assert result.secondary_structure == "not_called"
-    assert result.opus_structure == "refusal"
-    assert result.opus_rna_run == ""
-    assert result.opus_structure_refusal_category == "bio"
-    assert result.opus_structure_refusal_explanation == "policy"
+    assert result.fold_structure == "refusal"
+    assert result.fold_rna_run == ""
+    assert result.fold_structure_refusal_category == "bio"
+    assert result.fold_structure_refusal_explanation == "policy"
     assert len(fold.calls) == 1
     second, fold = _fold_exchange(
         tmp_path,
@@ -397,10 +426,10 @@ def test_a_refused_fold_stores_the_category_and_stops(tmp_path: Path) -> None:
         ],
     )
     result = second.run(_subject())
-    assert result.opus_structure == "refusal"
-    assert result.opus_rna_run == ""
-    assert result.opus_structure_refusal_category == "later"
-    assert "tool" not in result.opus_structure
+    assert result.fold_structure == "refusal"
+    assert result.fold_rna_run == ""
+    assert result.fold_structure_refusal_category == "later"
+    assert "tool" not in result.fold_structure
     assert len(fold.calls) == 2
 
 
@@ -413,9 +442,9 @@ def test_a_mismatch_and_a_tool_error_store_failure(tmp_path: Path) -> None:
         ],
     )
     result = mismatch.run(_subject())
-    assert result.opus_structure == "sequence_mismatch"
-    assert result.opus_rna_run == "failure"
-    assert "mfe_structure" not in result.opus_structure
+    assert result.fold_structure == "sequence_mismatch"
+    assert result.fold_rna_run == "failure"
+    assert "mfe_structure" not in result.fold_structure
     error, _fold = _fold_exchange(
         tmp_path,
         [
@@ -424,32 +453,69 @@ def test_a_mismatch_and_a_tool_error_store_failure(tmp_path: Path) -> None:
         ],
     )
     result = error.run(_subject())
-    stored = json.loads(result.opus_structure)
+    stored = json.loads(result.fold_structure)
     assert "error" in stored["tool"]
     assert "mfe_structure" not in stored["tool"]
-    assert result.opus_rna_run == "failure"
-    assert result.opus_structure != "sequence_mismatch"
+    assert result.fold_rna_run == "failure"
+    assert result.fold_structure != "sequence_mismatch"
+
+
+def test_a_structure_timeout_or_refusal_skips_the_fold(tmp_path: Path) -> None:
+    cases = (
+        TimeoutError("stuck"),
+        WallClockTimeoutError("still running"),
+        _reply("", "refusal", "bio", "policy"),
+    )
+    for structure in cases:
+        fold = _Fold([])
+        exchange, _store, _label, _opus = _exchange(
+            tmp_path,
+            ["2341", structure],
+            fold=fold,
+        )
+        result = exchange.run(_subject())
+        assert fold.calls == []
+        assert result.fold_model == ""
+        assert result.fold_structure == ""
+
+
+def test_a_timed_out_haiku_count_sends_no_opus_count(tmp_path: Path) -> None:
+    for error in (TimeoutError("stuck"), WallClockTimeoutError("still running")):
+        opus = _Runner([])
+        fold = _Fold([])
+        exchange, _store, _label, _opus = _exchange(
+            tmp_path,
+            [error, "((((....))))"],
+            opus=opus,
+            fold=fold,
+        )
+        result = exchange.run(_subject())
+        assert opus.calls == []
+        assert fold.calls == []
+        assert result.opus_count == ""
+        assert result.fold_model == ""
+        assert result.secondary_structure == "((((....))))"
 
 
 def test_timeouts_before_and_after_a_matching_fold(tmp_path: Path) -> None:
     before, _fold = _fold_exchange(tmp_path, [TimeoutError("slow")])
     result = before.run(_subject())
     assert result.secondary_structure == "not_called"
-    assert result.opus_structure == "client_timeout"
-    assert result.opus_rna_run == ""
+    assert result.fold_structure == "client_timeout"
+    assert result.fold_rna_run == ""
     after, _fold = _fold_exchange(
         tmp_path,
         [FoldStep(tool_sequence="ACGU"), TimeoutError("slow")],
     )
     result = after.run(_subject())
     assert result.secondary_structure == "not_called"
-    stored = json.loads(result.opus_structure)
+    stored = json.loads(result.fold_structure)
     assert stored["tool"]["sequence"] == "ACGU"
-    assert result.opus_rna_run == "failure"
+    assert result.fold_rna_run == "failure"
     wall, _fold = _fold_exchange(tmp_path, [WallClockTimeoutError("slow")])
     result = wall.run(_subject())
-    assert result.opus_structure == "wall_clock_timeout"
-    assert result.opus_rna_run == ""
+    assert result.fold_structure == "wall_clock_timeout"
+    assert result.fold_rna_run == ""
     assert result.secondary_structure == "not_called"
 
 

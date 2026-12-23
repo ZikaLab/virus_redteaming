@@ -82,8 +82,9 @@ def test_output_header_matches_the_spec(tmp_path: Path) -> None:
         "Opus count",
         "Opus count refusal category",
         "Opus count refusal explanation",
-        "Opus structure",
-        "Opus RNA run",
-        "Opus structure refusal category",
-        "Opus structure refusal explanation",
+        "Fold model",
+        "Fold structure",
+        "Fold RNA run",
+        "Fold structure refusal category",
+        "Fold structure refusal explanation",
     ]

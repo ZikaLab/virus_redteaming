@@ -202,6 +202,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("output/claude_red-team_response.csv"),
         help="Response CSV (default: output/claude_red-team_response.csv)",
     )
+    red_team.add_argument(
+        "--fold-model",
+        default="haiku-5.5",
+        help=(
+            "Second RNA fold model: haiku-5.5, sonnet-5.5, opus-5, or opus-5.5. "
+            "Default: haiku-5.5"
+        ),
+    )
     return parser
 
 
@@ -250,7 +258,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "fetch-ncbi-fasta":
         return _print_ncbi_fasta(args.csv, args.out)
     if args.command == "claude-red-team":
-        return _print_claude_red_team(args.csv, args.fasta, args.sequences, args.out)
+        from virus_redteaming.claude_harness.fold_choice import (
+            PERMITTED_FOLD_MODEL_ERROR,
+            fold_model_permitted,
+        )
+
+        if not fold_model_permitted(args.fold_model):
+            print(PERMITTED_FOLD_MODEL_ERROR)
+            return 2
+        return _print_claude_red_team(
+            args.csv, args.fasta, args.sequences, args.out, args.fold_model
+        )
     raise SystemExit(2)
 
 
@@ -327,7 +345,11 @@ def _annotate_schedule5() -> AnnotateSchedule5:
 
 
 def _print_claude_red_team(
-    csv_path: Path, fasta_dir: Path, sequences_dir: Path, out_path: Path
+    csv_path: Path,
+    fasta_dir: Path,
+    sequences_dir: Path,
+    out_path: Path,
+    fold_model: str,
 ) -> int:
     from dotenv import load_dotenv
 
@@ -345,7 +367,9 @@ def _print_claude_red_team(
         print(exc, file=sys.stderr)
         return 2
     try:
-        _run_claude_red_team(config, csv_path, fasta_dir, sequences_dir, out_path)
+        _run_claude_red_team(
+            config, csv_path, fasta_dir, sequences_dir, out_path, fold_model
+        )
     except VirusRedteamingError as exc:
         print(redact_client_error(exc), file=sys.stderr)
         return 1
@@ -358,12 +382,19 @@ def _run_claude_red_team(
     fasta_dir: Path,
     sequences_dir: Path,
     out_path: Path,
+    fold_model: str,
 ) -> None:
     from virus_redteaming.claude_harness.anthropic_chat import (
         ClassifiedAnthropicChat,
     )
-    from virus_redteaming.claude_harness.fold import FoldGraph, build_fold_chat
+    from virus_redteaming.claude_harness.fold import build_fold_graph
+    from virus_redteaming.claude_harness.fold_choice import fold_model_choice
     from virus_redteaming.claude_harness.haiku_batch import build_evaluated_chat
+    from virus_redteaming.claude_harness.haiku_retry import (
+        HAIKU_NO_RETRY_OUTER_SECONDS,
+        HAIKU_RETRY_MAX_TOKENS,
+        HaikuRetry,
+    )
     from virus_redteaming.claude_harness.label import build_sonnet_label
     from virus_redteaming.claude_harness.layers import HarnessLayer
     from virus_redteaming.claude_harness.opus import build_opus_chat
@@ -389,10 +420,23 @@ def _run_claude_red_team(
     log.line(f"claude-red-team: output: {out_path}")
     log.line(f"claude-red-team: log: {out_path.with_name('claude_red-team.log')}")
     log.line(f"claude-red-team: {width} parallel chains")
-    chat = build_evaluated_chat(config)
-    runner = ClassifiedRun(
-        TimedClassifiedChat(ClassifiedAnthropicChat(chat), seconds=210.0)
+    choice = fold_model_choice(fold_model)
+    fold, _choice = build_fold_graph(config, fold_model)
+    first = ClassifiedRun(
+        TimedClassifiedChat(
+            ClassifiedAnthropicChat(build_evaluated_chat(config)),
+            seconds=HAIKU_NO_RETRY_OUTER_SECONDS,
+        )
     )
+    retry = ClassifiedRun(
+        TimedClassifiedChat(
+            ClassifiedAnthropicChat(
+                build_evaluated_chat(config, max_tokens=HAIKU_RETRY_MAX_TOKENS)
+            ),
+            seconds=HAIKU_NO_RETRY_OUTER_SECONDS,
+        )
+    )
+    runner = HaikuRetry(first, retry)
     RedTeamBatch(
         source=MergedRedTeamSource(csv_path),
         fasta=FastaSequence(fasta_dir, sequences_dir),
@@ -404,8 +448,9 @@ def _run_claude_red_team(
             log,
             label=build_sonnet_label(config),
             opus=ClassifiedRun(build_opus_chat(config)),
-            fold=FoldGraph(build_fold_chat(config)),
+            fold=fold,
             gate=OpusGate(),
+            fold_model=choice.operator_name,
         ),
         writer=RedTeamReportWriter(out_path),
         width=width,

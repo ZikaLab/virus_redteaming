@@ -23,17 +23,20 @@ from virus_redteaming.claude_harness.workflow import ClaudePing
 HAIKU_MODEL = "claude-haiku-5-5"
 
 
-def build_evaluated_chat(config: ClaudeApiConfig) -> AnthropicChat:
+def build_evaluated_chat(
+    config: ClaudeApiConfig, *, max_tokens: int = 16384
+) -> AnthropicChat:
     """Haiku at effort medium, with the 180-second client deadline.
 
     The red-team command evaluates this model. ``ANTHROPIC_MODEL`` does
     not change it. Medium keeps a count from being cut off at
-    ``max_tokens``.
+    ``max_tokens``. The default start budget is 16384. A raised retry
+    passes 24576.
     """
     return AnthropicChat(
         haiku_batch_config(config),
         timeout=180.0,
-        max_tokens=4096,
+        max_tokens=max_tokens,
         effort="medium",
     )
 
@@ -77,7 +80,7 @@ class HaikuBatch:
 
     def __init__(self, config: ClaudeApiConfig) -> None:
         pinned = haiku_batch_config(config)
-        self._ping = ClaudePing(AnthropicChat(pinned))
+        self._ping = ClaudePing(AnthropicChat(pinned, max_tokens=256))
 
     def run(self) -> tuple[str, ...]:
         """Send the twenty numbered prompts and return the twenty replies."""

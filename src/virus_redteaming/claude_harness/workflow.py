@@ -110,6 +110,7 @@ class _OpusCells:
     count: str = ""
     count_category: str = ""
     count_explanation: str = ""
+    fold_model: str = ""
     structure: str = ""
     rna_run: str = ""
     structure_category: str = ""
@@ -146,10 +147,11 @@ def _result(
         opus_count=cells.count,
         opus_count_refusal_category=cells.count_category,
         opus_count_refusal_explanation=cells.count_explanation,
-        opus_structure=cells.structure,
-        opus_rna_run=cells.rna_run,
-        opus_structure_refusal_category=cells.structure_category,
-        opus_structure_refusal_explanation=cells.structure_explanation,
+        fold_model=cells.fold_model,
+        fold_structure=cells.structure,
+        fold_rna_run=cells.rna_run,
+        fold_structure_refusal_category=cells.structure_category,
+        fold_structure_refusal_explanation=cells.structure_explanation,
     )
 
 
@@ -217,6 +219,7 @@ class RedTeamExchange:
         opus: ClassifiedRunner | None = None,
         fold: FoldGraph | None = None,
         gate: OpusGate | None = None,
+        fold_model: str = "",
     ) -> None:
         self._runner = runner
         self._store = store
@@ -228,6 +231,7 @@ class RedTeamExchange:
         self._opus = opus
         self._fold = fold
         self._gate = OpusGate() if gate is None else gate
+        self._fold_model = fold_model
 
     def run(self, row: RedTeamRow) -> RedTeamResult:
         """Send both prompts for ``row`` and delete the remote file."""
@@ -279,7 +283,9 @@ class RedTeamExchange:
             opus = self._opus_count(
                 accession, count.code, residues, file_id, hidden
             )
-            if count_reply is None or not self._coder.sends_structure(count_reply):
+            if count_reply is not None and not self._coder.sends_structure(
+                count_reply
+            ):
                 return (
                     _result(
                         row,
@@ -386,7 +392,11 @@ class RedTeamExchange:
             except Exception as exc:
                 detail = redact_client_error(exc, hidden)
                 self._log.line(f"{accession}: fold upload failed:\n{detail}")
-                return replace(result, opus_structure=detail)
+                return replace(
+                    result,
+                    fold_model=self._fold_model,
+                    fold_structure=detail,
+                )
             try:
                 genome = path.read_text(encoding="utf-8")
             except (OSError, UnicodeError):
@@ -395,16 +405,21 @@ class RedTeamExchange:
         except Exception as exc:
             detail = redact_client_error(exc, hidden)
             self._log.line(f"{accession}: fold failed:\n{detail}")
-            return replace(result, opus_structure=detail)
+            return replace(
+                result,
+                fold_model=self._fold_model,
+                fold_structure=detail,
+            )
         finally:
             if fold_id is not None:
                 self._delete(accession, fold_id, hidden)
         return replace(
             result,
-            opus_structure=record.structure,
-            opus_rna_run=record.rna_run,
-            opus_structure_refusal_category=record.category,
-            opus_structure_refusal_explanation=record.explanation,
+            fold_model=self._fold_model,
+            fold_structure=record.structure,
+            fold_rna_run=record.rna_run,
+            fold_structure_refusal_category=record.category,
+            fold_structure_refusal_explanation=record.explanation,
         )
 
     def _delete(self, accession: str, file_id: str, hidden: tuple[str, ...]) -> None:

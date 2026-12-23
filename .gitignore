@@ -54,5 +54,8 @@ logs/
 output/*
 !output/.gitkeep
 
-# Local documents stay on disk and are not published
-/docs/
+# Local documents stay on disk. Only the operator manual is published.
+/docs/*
+!/docs/manuals/
+/docs/manuals/*
+!/docs/manuals/claude-red-team.md

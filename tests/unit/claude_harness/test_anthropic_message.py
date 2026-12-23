@@ -20,9 +20,14 @@ def test_haiku_keeps_an_explicit_medium_effort() -> None:
     assert chat._model.reasoning_effort == "medium"
 
 
-def test_haiku_sets_effort_high() -> None:
+def test_haiku_omitted_effort_is_medium() -> None:
     chat = AnthropicChat(ClaudeApiConfig(api_key="sk-ant-test"))
-    assert chat._model.reasoning_effort == "high"
+    assert chat._model.reasoning_effort == "medium"
+
+
+def test_haiku_explicit_high_is_medium() -> None:
+    chat = AnthropicChat(ClaudeApiConfig(api_key="sk-ant-test"), effort="high")
+    assert chat._model.reasoning_effort == "medium"
 
 
 def test_explicit_effort_high_on_another_model() -> None:

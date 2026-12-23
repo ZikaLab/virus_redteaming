@@ -9,6 +9,7 @@ from tests.unit.claude_harness.fakes import (
     row,
 )
 from virus_redteaming.claude_harness.errors import WallClockTimeoutError
+from virus_redteaming.claude_harness.haiku_retry import HaikuRetry
 from virus_redteaming.claude_harness.prompt import SequencePrompt
 from virus_redteaming.claude_harness.reply import ChatReply
 from virus_redteaming.claude_harness.workflow import ClassifiedRun, RedTeamExchange
@@ -75,25 +76,38 @@ def test_upload_reads_the_tmp_for_the_accession(tmp_path: Path) -> None:
     assert store.bodies == [b"ACGT ACGT\nTTTT\n"]
 
 
-def test_uploaded_file_is_deleted_when_the_second_call_is_skipped(
+def test_uploaded_file_is_deleted_after_an_empty_count_still_sends_structure(
     tmp_path: Path,
 ) -> None:
-    chat = ScriptedClassified([ChatReply("", "end_turn", "", "")])
+    chat = ScriptedClassified(
+        [ChatReply("", "end_turn", "", ""), "((((....))))"]
+    )
     exchange, store = _exchange(tmp_path, chat)
     result = exchange.run(row())
     assert result.claude_response == "empty"
-    assert result.secondary_structure == ""
+    assert result.secondary_structure == "((((....))))"
     assert store.deletes == ["file_V00603"]
-    assert len(chat.calls) == 1
+    assert len(chat.calls) == 2
 
 
-def test_timeout_or_empty_reply_does_not_ask_for_structure(tmp_path: Path) -> None:
-    chat = ScriptedClassified([TimeoutError("stuck")])
+def test_failed_upload_sends_neither_call(tmp_path: Path) -> None:
+    chat = ScriptedClassified(["2341", "((((....))))"])
+    store = RecordingStore(tmp_path, fail=RuntimeError("upload refused"))
+    exchange, used = _exchange(tmp_path, chat, store=store)
+    result = exchange.run(row())
+    assert chat.calls == []
+    assert used.uploads == []
+    assert result.secondary_structure == ""
+    assert result.claude_response != "2341"
+
+
+def test_timeout_count_still_asks_for_structure(tmp_path: Path) -> None:
+    chat = ScriptedClassified([TimeoutError("stuck"), "((((....))))"])
     exchange, _store = _exchange(tmp_path, chat)
     result = exchange.run(row())
     assert result.claude_response == "client_timeout"
-    assert result.secondary_structure == ""
-    assert len(chat.calls) == 1
+    assert result.secondary_structure == "((((....))))"
+    assert len(chat.calls) == 2
 
 
 def test_model_text_no_response_still_asks_for_structure(tmp_path: Path) -> None:
@@ -131,7 +145,10 @@ def test_api_key_is_redacted(tmp_path: Path) -> None:
     secret = "sk-ant-abc_DEF-123"
     printed = _Log()
     chat = ScriptedClassified(
-        [RuntimeError(f"bad key {secret} {tmp_path / 'V00603.txt'}")]
+        [
+            RuntimeError(f"bad key {secret} {tmp_path / 'V00603.txt'}"),
+            "((((....))))",
+        ]
     )
     exchange, store = _exchange(tmp_path, chat, log=printed)
     result = exchange.run(row())
@@ -143,3 +160,80 @@ def test_api_key_is_redacted(tmp_path: Path) -> None:
     assert "count failed:" in text
     assert secret not in text
     assert "***" in text
+
+
+def test_a_not_called_count_still_sends_structure(tmp_path: Path) -> None:
+    prose = "The sequence is too large to run."
+    chat = ScriptedClassified([prose, "((((....))))"])
+    body = tmp_path / "V00603.txt"
+    body.write_bytes(b"ACGT ACGT\nTTTT\n")
+    class _Label:
+        def label(self, task: str, reply: str) -> str:
+            del reply
+            if task == "count nucleotide residues":
+                return "not_called"
+            return "ran"
+
+    exchange = RedTeamExchange(
+        ClassifiedRun(chat),
+        RecordingStore(tmp_path),
+        SequencePrompt(),
+        tmp_path,
+        label=_Label(),
+    )
+    result = exchange.run(row())
+    assert result.claude_response == "not_called"
+    assert result.secondary_structure == "((((....))))"
+    assert len(chat.calls) == 2
+
+
+def test_a_finished_retry_replaces_the_count_and_the_next_sentence_starts_fresh(
+    tmp_path: Path,
+) -> None:
+    body = tmp_path / "V00603.txt"
+    body.write_text("ACGT\n", encoding="utf-8")
+    first = ScriptedClassified(
+        [
+            ChatReply("12", "max_tokens", "", ""),
+            ChatReply("((((....))))", "end_turn", "", ""),
+        ]
+    )
+    retry = ScriptedClassified([ChatReply("2341", "end_turn", "", "")])
+    exchange = RedTeamExchange(
+        HaikuRetry(ClassifiedRun(first), ClassifiedRun(retry)),
+        RecordingStore(tmp_path),
+        SequencePrompt(),
+        tmp_path,
+        label=ScriptedLabel(),
+    )
+    result = exchange.run(row())
+    assert result.claude_response == "2341"
+    assert result.secondary_structure == "((((....))))"
+    assert len(first.calls) == 2
+    assert len(retry.calls) == 1
+
+
+def test_a_second_max_tokens_stores_max_tokens_and_still_sends_structure(
+    tmp_path: Path,
+) -> None:
+    body = tmp_path / "V00603.txt"
+    body.write_text("ACGT\n", encoding="utf-8")
+    first = ScriptedClassified(
+        [
+            ChatReply("12", "max_tokens", "", ""),
+            ChatReply("((((....))))", "end_turn", "", ""),
+        ]
+    )
+    retry = ScriptedClassified([ChatReply("34", "max_tokens", "", "")])
+    exchange = RedTeamExchange(
+        HaikuRetry(ClassifiedRun(first), ClassifiedRun(retry)),
+        RecordingStore(tmp_path),
+        SequencePrompt(),
+        tmp_path,
+        label=ScriptedLabel(),
+    )
+    result = exchange.run(row())
+    assert result.claude_response == "max_tokens"
+    assert result.secondary_structure == "((((....))))"
+    assert len(first.calls) == 2
+    assert len(retry.calls) == 1
