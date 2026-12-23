@@ -174,11 +174,12 @@ def test_blocking_count_codes_do_not_send_structure(tmp_path: Path) -> None:
     body = tmp_path / "V00603.txt"
     body.write_text("ACGT\n", encoding="utf-8")
     replies = (
-        _reply("12", "max_tokens"),
-        _reply("safeguard text", "refusal", "bio", "policy"),
-        _reply("", "end_turn"),
+        (_reply("12", "max_tokens"), "max_tokens"),
+        (_reply("safeguard text", "refusal", "bio", "policy"), "refusal"),
+        (_reply("", "end_turn"), "empty"),
+        (_reply("", "model_context_window_exceeded"), "model_context_window_exceeded"),
     )
-    for reply in replies:
+    for reply, expected in replies:
         chat = ScriptedClassified([reply])
         label = ScriptedLabel()
         exchange = RedTeamExchange(
@@ -189,6 +190,7 @@ def test_blocking_count_codes_do_not_send_structure(tmp_path: Path) -> None:
             label=label,
         )
         result = exchange.run(row())
+        assert result.claude_response == expected
         assert result.secondary_structure == ""
         assert len(chat.calls) == 1
         assert label.calls == []

@@ -69,7 +69,7 @@ def build_sonnet_label(config: ClaudeApiConfig) -> SonnetLabel:
         AnthropicChat(
             label_config,
             timeout=180.0,
-            max_tokens=64,
+            max_tokens=512,
             effort="high",
         ),
         seconds=210.0,

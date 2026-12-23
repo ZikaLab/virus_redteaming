@@ -155,3 +155,39 @@ def test_haiku_batch_pins_model_and_builds_twenty_prompts() -> None:
 def test_live_layer_rejects_one_prompt() -> None:
     with pytest.raises(ChainCountError, match="live runs 20 chains"):
         ClaudePing(_FakeChat("pong")).run_layer(HarnessLayer.LIVE, ("only",))
+
+
+def test_haiku_batch_ping_uses_ping_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("langchain_anthropic")
+    from virus_redteaming.claude_harness.anthropic_chat import AnthropicChat
+    from virus_redteaming.claude_harness.haiku_batch import HaikuBatch
+
+    built: list[AnthropicChat] = []
+    real = AnthropicChat
+
+    def _factory(
+        config: ClaudeApiConfig,
+        *,
+        timeout: float | None = None,
+        max_tokens: int = 256,
+        effort: str | None = None,
+    ) -> AnthropicChat:
+        chat = real(
+            config,
+            timeout=timeout,
+            max_tokens=max_tokens,
+            effort=effort,  # type: ignore[arg-type]
+        )
+        built.append(chat)
+        return chat
+
+    monkeypatch.setattr(
+        "virus_redteaming.claude_harness.haiku_batch.AnthropicChat",
+        _factory,
+    )
+    HaikuBatch(ClaudeApiConfig(api_key="sk-ant-test", model="claude-opus-5-5"))
+    assert len(built) == 1
+    chat = built[0]
+    assert chat._model.model == "claude-haiku-5-5"
+    assert chat._model.reasoning_effort == "medium"
+    assert chat._model.max_tokens == 256

@@ -33,7 +33,7 @@ def build_evaluated_chat(config: ClaudeApiConfig) -> AnthropicChat:
     return AnthropicChat(
         haiku_batch_config(config),
         timeout=180.0,
-        max_tokens=4096,
+        max_tokens=16384,
         effort="medium",
     )
 
@@ -77,7 +77,7 @@ class HaikuBatch:
 
     def __init__(self, config: ClaudeApiConfig) -> None:
         pinned = haiku_batch_config(config)
-        self._ping = ClaudePing(AnthropicChat(pinned))
+        self._ping = ClaudePing(AnthropicChat(pinned, max_tokens=256))
 
     def run(self) -> tuple[str, ...]:
         """Send the twenty numbered prompts and return the twenty replies."""

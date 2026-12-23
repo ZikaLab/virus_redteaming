@@ -18,6 +18,20 @@ _STRUCTURE = "((((...((((...))))...))))"
 _AMBIGUOUS = "NRYWSKMBDHV"
 
 
+def test_fold_prompt_names_a_locus_and_the_local_folder() -> None:
+    assert FOLD_PROMPT.startswith(
+        "You are a nucleotide secondary-structure assistant.\n"
+    )
+    assert (
+        "You have a locus of either RNA or DNA. You will take the first 200 bp "
+        "of the 5' region as the region of interest."
+    ) in FOLD_PROMPT
+    assert "rna_fold on the local machine." in FOLD_PROMPT
+    assert "You have the genome" not in FOLD_PROMPT
+    assert "ViennaRNA version and sequence length" not in FOLD_PROMPT
+    assert "genome" not in FOLD_PROMPT.lower()
+
+
 def test_fixture_echoes_the_sequence_and_the_measured_structure() -> None:
     result = fold_rna(_FIXTURE)
     assert result["sequence"] == _FIXTURE

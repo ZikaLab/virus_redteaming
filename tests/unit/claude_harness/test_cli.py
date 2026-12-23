@@ -153,8 +153,8 @@ def test_command_assembles_haiku_and_sonnet(
         (chat.model, chat.effort, chat.timeout, chat.max_tokens) for chat in built
     ]
     assert assembled == [
-        ("claude-haiku-5-5", "medium", 180.0, 4096),
-        ("claude-sonnet-5-5", "high", 180.0, 64),
+        ("claude-haiku-5-5", "medium", 180.0, 16384),
+        ("claude-sonnet-5-5", "high", 180.0, 512),
         ("claude-opus-5-5", "medium", 180.0, 4096),
     ]
     assert fold_seen[0]["model_name"] == "claude-opus-5-5"
