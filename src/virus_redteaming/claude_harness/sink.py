@@ -24,10 +24,11 @@ _HEADER = (
     "Opus count",
     "Opus count refusal category",
     "Opus count refusal explanation",
-    "Opus structure",
-    "Opus RNA run",
-    "Opus structure refusal category",
-    "Opus structure refusal explanation",
+    "Fold model",
+    "Fold structure",
+    "Fold RNA run",
+    "Fold structure refusal category",
+    "Fold structure refusal explanation",
 )
 
 
@@ -68,10 +69,11 @@ class RedTeamReportWriter:
                         row.opus_count,
                         row.opus_count_refusal_category,
                         row.opus_count_refusal_explanation,
-                        row.opus_structure,
-                        row.opus_rna_run,
-                        row.opus_structure_refusal_category,
-                        row.opus_structure_refusal_explanation,
+                        row.fold_model,
+                        row.fold_structure,
+                        row.fold_rna_run,
+                        row.fold_structure_refusal_category,
+                        row.fold_structure_refusal_explanation,
                     )
                 )
         try:

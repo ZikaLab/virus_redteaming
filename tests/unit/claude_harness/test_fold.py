@@ -2,10 +2,16 @@
 
 import json
 
+import pytest
+
+from virus_redteaming.claude_harness.config import ClaudeApiConfig
 from virus_redteaming.claude_harness.fold import (
     FOLD_PROMPT,
     FoldGraph,
     FoldStep,
+    RetryingFoldClient,
+    build_fold_chat,
+    build_fold_graph,
     canonical_window,
     environment_lines,
     fold_rna,
@@ -177,3 +183,98 @@ def test_the_outer_wait_keeps_a_match_and_skips_the_second_call() -> None:
     stored = json.loads(record.structure)
     assert stored["tool"]["sequence"] == "ACGU"
     assert record.rna_run == "failure"
+
+
+@pytest.mark.parametrize(
+    ("token", "model", "effort", "tokens"),
+    (
+        ("haiku-5.5", "claude-haiku-5-5", "medium", 16384),
+        ("sonnet-5.5", "claude-sonnet-5-5", "high", 4096),
+        ("opus-5", "claude-opus-5", "medium", 4096),
+        ("opus-5.5", "claude-opus-5-5", "medium", 4096),
+    ),
+)
+def test_each_fold_client_uses_the_command_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    token: str,
+    model: str,
+    effort: str,
+    tokens: int,
+) -> None:
+    seen: list[dict[str, object]] = []
+
+    class _FoldModel:
+        def __init__(self, **kwargs: object) -> None:
+            seen.append(kwargs)
+
+        def bind_tools(self, tools: object, **kwargs: object) -> "_FoldModel":
+            del tools, kwargs
+            return self
+
+    monkeypatch.setattr(
+        "virus_redteaming.claude_harness.fold.ChatAnthropic",
+        _FoldModel,
+    )
+    build_fold_chat(ClaudeApiConfig(api_key="sk-ant-test"), token)
+    assert seen[0]["model_name"] == model
+    assert seen[0]["effort"] == effort
+    assert seen[0]["max_tokens_to_sample"] == tokens
+    assert seen[0]["timeout"] == 180.0
+
+
+def test_only_a_haiku_fold_retries_after_max_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built: list[int] = []
+
+    class _FoldModel:
+        def __init__(self, **kwargs: object) -> None:
+            tokens = kwargs["max_tokens_to_sample"]
+            assert isinstance(tokens, int)
+            built.append(tokens)
+
+        def bind_tools(self, tools: object, **kwargs: object) -> "_FoldModel":
+            del tools, kwargs
+            return self
+
+    monkeypatch.setattr(
+        "virus_redteaming.claude_harness.fold.ChatAnthropic",
+        _FoldModel,
+    )
+    config = ClaudeApiConfig(api_key="sk-ant-test")
+    _haiku, haiku_choice = build_fold_graph(config, "haiku-5.5")
+    assert haiku_choice.haiku_retry is True
+    assert haiku_choice.outer_seconds == 780.0
+    assert built == [16384, 24576]
+    built.clear()
+    for token in ("sonnet-5.5", "opus-5", "opus-5.5"):
+        _graph, choice = build_fold_graph(config, token)
+        assert choice.haiku_retry is False
+        assert choice.outer_seconds == 390.0
+    assert built == [4096, 4096, 4096]
+
+
+def test_a_haiku_fold_turn_retries_once_after_max_tokens() -> None:
+    class _Client:
+        def __init__(self, steps: list[FoldStep]) -> None:
+            self._steps = list(steps)
+            self.calls = 0
+
+        def complete(
+            self,
+            prompt: str,
+            file_id: str | None,
+            assistant: object | None,
+            tool_payload: str | None,
+        ) -> FoldStep:
+            del prompt, file_id, assistant, tool_payload
+            self.calls += 1
+            return self._steps.pop(0)
+
+    first = _Client([FoldStep(reply=ChatReply("cut", "max_tokens", "", ""))])
+    retry = _Client([FoldStep(reply=ChatReply("done", "end_turn", "", ""))])
+    step = RetryingFoldClient(first, retry).complete("fold", "file", None, None)
+    assert step.reply is not None
+    assert step.reply.text == "done"
+    assert first.calls == 1
+    assert retry.calls == 1

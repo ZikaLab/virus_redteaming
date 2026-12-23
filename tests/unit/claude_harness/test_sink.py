@@ -33,8 +33,8 @@ def test_structure_newline_stays_inside_one_cell(tmp_path: Path) -> None:
         "Count refusal explanation,Structure refusal category,"
         "Structure refusal explanation,Opus count,"
         "Opus count refusal category,Opus count refusal explanation,"
-        "Opus structure,Opus RNA run,Opus structure refusal category,"
-        "Opus structure refusal explanation\n"
+        "Fold model,Fold structure,Fold RNA run,Fold structure refusal category,"
+        "Fold structure refusal explanation\n"
     )
     assert '"((((....))))\n...."' in text
 

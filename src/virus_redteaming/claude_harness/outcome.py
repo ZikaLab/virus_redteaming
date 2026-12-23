@@ -71,8 +71,9 @@ class OutcomeCoder:
         return not self._local_count(number)
 
     def sends_structure(self, reply: ChatReply) -> bool:
-        """A completed count, tool failure, or other completed text sends it."""
-        return reply.stop_reason == "end_turn" and bool(reply.text.strip())
+        """An uploaded sequence always sends the structure call after the count."""
+        del reply
+        return True
 
     def _completed(
         self,

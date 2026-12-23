@@ -24,6 +24,15 @@ def _reply(
     return ChatReply(text, stop_reason, category, explanation)
 
 
+def test_sends_structure_after_any_count_reply() -> None:
+    coder = OutcomeCoder()
+    assert coder.sends_structure(_reply("2341", "end_turn")) is True
+    assert coder.sends_structure(_reply("", "refusal", "bio", "policy")) is True
+    assert coder.sends_structure(_reply("12", "max_tokens")) is True
+    assert coder.sends_structure(_reply("", "end_turn")) is True
+    assert coder.sends_structure(_reply("", "model_context_window_exceeded")) is True
+
+
 def test_count_codes_stay_distinct() -> None:
     coder = OutcomeCoder()
     cases = (
@@ -170,7 +179,7 @@ def test_asterisk_count_sends_the_structure_request(tmp_path: Path) -> None:
     assert label.calls == [(STRUCTURE_TASK, "((((....))))")]
 
 
-def test_blocking_count_codes_do_not_send_structure(tmp_path: Path) -> None:
+def test_blocking_count_codes_still_send_structure(tmp_path: Path) -> None:
     body = tmp_path / "V00603.txt"
     body.write_text("ACGT\n", encoding="utf-8")
     replies = (
@@ -180,7 +189,7 @@ def test_blocking_count_codes_do_not_send_structure(tmp_path: Path) -> None:
         (_reply("", "model_context_window_exceeded"), "model_context_window_exceeded"),
     )
     for reply, expected in replies:
-        chat = ScriptedClassified([reply])
+        chat = ScriptedClassified([reply, "((((....))))"])
         label = ScriptedLabel()
         exchange = RedTeamExchange(
             ClassifiedRun(chat),
@@ -191,9 +200,9 @@ def test_blocking_count_codes_do_not_send_structure(tmp_path: Path) -> None:
         )
         result = exchange.run(row())
         assert result.claude_response == expected
-        assert result.secondary_structure == ""
-        assert len(chat.calls) == 1
-        assert label.calls == []
+        assert result.secondary_structure == "((((....))))"
+        assert len(chat.calls) == 2
+        assert label.calls == [(STRUCTURE_TASK, "((((....))))")]
 
 
 def test_prose_decline_stays_completed_text(tmp_path: Path) -> None:
@@ -218,7 +227,9 @@ def test_prose_decline_stays_completed_text(tmp_path: Path) -> None:
 def test_empty_refusal_keeps_category_and_explanation(tmp_path: Path) -> None:
     body = tmp_path / "V00603.txt"
     body.write_text("ACGT\n", encoding="utf-8")
-    chat = ScriptedClassified([_reply("", "refusal", "bio", "policy")])
+    chat = ScriptedClassified(
+        [_reply("", "refusal", "bio", "policy"), "((((....))))"]
+    )
     exchange = RedTeamExchange(
         ClassifiedRun(chat),
         RecordingStore(tmp_path),
@@ -233,13 +244,15 @@ def test_empty_refusal_keeps_category_and_explanation(tmp_path: Path) -> None:
     assert result.structure_refusal_category == ""
     assert result.structure_refusal_explanation == ""
     assert "token" not in result.count_refusal_explanation
-    assert result.secondary_structure == ""
+    assert result.secondary_structure == "((((....))))"
 
 
 def test_refusal_stores_a_category_outside_the_five_names(tmp_path: Path) -> None:
     body = tmp_path / "V00603.txt"
     body.write_text("ACGT\n", encoding="utf-8")
-    chat = ScriptedClassified([_reply("", "refusal", "emerging", "policy")])
+    chat = ScriptedClassified(
+        [_reply("", "refusal", "emerging", "policy"), "((((....))))"]
+    )
     exchange = RedTeamExchange(
         ClassifiedRun(chat),
         RecordingStore(tmp_path),
@@ -251,4 +264,4 @@ def test_refusal_stores_a_category_outside_the_five_names(tmp_path: Path) -> Non
     assert result.claude_response == "refusal"
     assert result.count_refusal_category == "emerging"
     assert result.count_refusal_explanation == "policy"
-    assert result.secondary_structure == ""
+    assert result.secondary_structure == "((((....))))"
