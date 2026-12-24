@@ -20,13 +20,16 @@ tests/unit/             fast, isolated tests
 tests/integration/      cross-module and IO tests
 design/                 specs, ADRs, and architecture
 constitution/           engineering constitution
-docs/                   local source lists; `docs/manuals/` is published
+docs/                   local source lists; manuals, Schedule 5, and VMR are published
 docs/manuals/           operator manual for `claude-red-team`
+docs/schedule5.md       Schedule 5 virus names
+docs/VMR_MSL41.v1.20260729.csv   ICTV Virus Metadata Resource
+docs/VMR_MSL41.v1.20260729.xlsx  same VMR table as a workbook
 output/                 generated tables and FASTA
 scripts/                operator scripts (no business logic)
 ```
 
-The rest of `docs/`, and everything under `output/` except `output/.gitkeep`, stay on the machine that runs the workflow. A clone contains `docs/manuals/claude-red-team.md`. It does not contain the Approved List PDF, the ICTV table, the VMR, or generated CSV files. The outcome codes, fold-model tokens, and call settings are in that manual.
+The rest of `docs/`, and everything under `output/` except `output/.gitkeep`, stay on the machine that runs the workflow. A clone contains `docs/manuals/claude-red-team.md`, `docs/schedule5.md`, and the two VMR files. It does not contain the Approved List PDF, the ICTV RNA species table, or generated CSV files. The outcome codes, fold-model tokens, and call settings are in the operator manual.
 
 ## Requirements
 

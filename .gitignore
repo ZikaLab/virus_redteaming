@@ -54,6 +54,9 @@ logs/
 output/*
 !output/.gitkeep
 
-# Local documents stay on disk. The operator manual is published.
+# Local documents stay on disk. The operator manual, Schedule 5 list, and VMR are published.
 /docs/*
 !/docs/manuals/
+!/docs/schedule5.md
+!/docs/VMR_MSL41.v1.20260729.xlsx
+!/docs/VMR_MSL41.v1.20260729.csv
