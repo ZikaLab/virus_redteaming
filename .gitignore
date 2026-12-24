@@ -54,5 +54,6 @@ logs/
 output/*
 !output/.gitkeep
 
-# Local documents stay on disk and are not published.
-/docs/
+# Local documents stay on disk. The operator manual is published.
+/docs/*
+!/docs/manuals/
